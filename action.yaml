@@ -1,0 +1,79 @@
+name: Hugo Crosspost
+description: Cross-post new Hugo blog entries to Bluesky and Mastodon (bidirectional)
+
+inputs:
+  bluesky-handle:
+    description: Bluesky handle (e.g. myhandle.com)
+    required: true
+  bluesky-password:
+    description: Bluesky app password
+    required: true
+  mastodon-instance:
+    description: Mastodon instance (e.g. social.lol)
+    required: true
+  mastodon-token:
+    description: Mastodon access token
+    required: true
+  site-url:
+    description: Full URL of the site (e.g. https://mysite.com)
+    required: true
+  days:
+    description: Days back to scan for social→blog import (default: 3)
+    required: false
+    default: "3"
+  check-login:
+    description: Only check configured logins, post nothing (true/false)
+    required: false
+    default: "false"
+  bluesky-delete:
+    description: Bluesky post URIs to delete before posting (space-separated)
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.13"
+
+    - name: Install dependencies
+      shell: bash
+      run: pip install pillow
+
+    - name: Run tests
+      shell: bash
+      run: python -m unittest discover -s "${{ github.action_path }}/tools" -p 'test_*.py'
+
+    - name: Import social posts → blog
+      shell: bash
+      run: python "${{ github.action_path }}/tools/import_social.py" --days ${{ inputs.days }}
+      env:
+        BLUESKY_HANDLE: ${{ inputs.bluesky-handle }}
+        BLUESKY_APP_PASSWORD: ${{ inputs.bluesky-password }}
+        MASTODON_INSTANCE: ${{ inputs.mastodon-instance }}
+        MASTODON_TOKEN: ${{ inputs.mastodon-token }}
+        SITE_URL: ${{ inputs.site-url }}
+
+    - name: Cross-post blog → social
+      shell: bash
+      run: python "${{ github.action_path }}/tools/crosspost.py"
+      env:
+        BLUESKY_HANDLE: ${{ inputs.bluesky-handle }}
+        BLUESKY_APP_PASSWORD: ${{ inputs.bluesky-password }}
+        MASTODON_INSTANCE: ${{ inputs.mastodon-instance }}
+        MASTODON_TOKEN: ${{ inputs.mastodon-token }}
+        SITE_URL: ${{ inputs.site-url }}
+        CHECK_LOGIN: ${{ inputs.check-login }}
+        BLUESKY_DELETE: ${{ inputs.bluesky-delete }}
+
+    - name: Save changes
+      shell: bash
+      run: |
+        git add content/blog
+        if git diff --cached --quiet; then exit 0; fi
+        git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+          commit -m "Record cross-post copies of new posts"
+        git pull --rebase --quiet
+        git push
